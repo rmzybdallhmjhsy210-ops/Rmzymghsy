@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  buildPingUrl,
+  buildProbeUrl,
   calculatePacingDelayMs,
   computeMovingAverageSpeed,
   getProfileConfig,
+  isCapacitorRuntime,
+  ProbeBackendMode,
   SpeedProfileId,
   TransferSample,
 } from '../utils/networkMetrics';
@@ -67,6 +71,18 @@ export function useNetworkBooster() {
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<number>(0);
   const profileRef = useRef(getProfileConfig(profileId, customKbps));
+  const probeModeRef = useRef<ProbeBackendMode>(
+    isCapacitorRuntime(
+      typeof window !== 'undefined'
+        ? (window as unknown as {
+            Capacitor?: { isNativePlatform?: () => boolean };
+            location?: { protocol?: string };
+          })
+        : undefined
+    )
+      ? 'external'
+      : 'local'
+  );
 
   useEffect(() => {
     profileRef.current = getProfileConfig(profileId, customKbps);
@@ -96,12 +112,33 @@ export function useNetworkBooster() {
   const measurePing = useCallback(async (signal?: AbortSignal): Promise<number | null> => {
     const started = performance.now();
     try {
-      const res = await fetch(`/api/ping?t=${Date.now()}`, {
+      const mode = probeModeRef.current;
+      const res = await fetch(buildPingUrl(mode, Date.now()), {
         cache: 'no-store',
         signal,
       });
-      if (!res.ok) return null;
-      await res.json();
+
+      if (mode === 'local') {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          probeModeRef.current = 'external';
+          const extStart = performance.now();
+          const extRes = await fetch(buildPingUrl('external', Date.now()), {
+            cache: 'no-store',
+            signal,
+          });
+          if (!extRes.ok) return null;
+          await extRes.arrayBuffer();
+          const extElapsed = Math.round(performance.now() - extStart);
+          setLatencyMs(extElapsed);
+          return extElapsed;
+        }
+        await res.json();
+      } else {
+        if (!res.ok) return null;
+        await res.arrayBuffer();
+      }
+
       const elapsed = Math.round(performance.now() - started);
       setLatencyMs(elapsed);
       return elapsed;
@@ -175,7 +212,7 @@ export function useNetworkBooster() {
         const started = performance.now();
         try {
           const response = await fetch(
-            `/api/probe?bytes=${cfg.chunkBytes}&w=${workerIndex}&t=${Date.now()}`,
+            buildProbeUrl(probeModeRef.current, cfg.chunkBytes, workerIndex, Date.now()),
             {
               cache: 'no-store',
               signal: controller.signal,
@@ -183,7 +220,17 @@ export function useNetworkBooster() {
           );
 
           if (!response.ok) {
+            if (probeModeRef.current === 'local') {
+              probeModeRef.current = 'external';
+              continue;
+            }
             throw new Error(`HTTP ${response.status}`);
+          }
+
+          const contentType = response.headers.get('content-type') || '';
+          if (probeModeRef.current === 'local' && contentType.includes('text/html')) {
+            probeModeRef.current = 'external';
+            continue;
           }
 
           if (response.body) {
@@ -287,10 +334,13 @@ export function useNetworkBooster() {
       const workers = [0, 1, 2].map(async (idx) => {
         for (let i = 0; i < 3; i += 1) {
           if (ctrl.signal.aborted) break;
-          const res = await fetch(`/api/probe?bytes=${128 * 1024}&q=${idx}-${i}&t=${Date.now()}`, {
-            cache: 'no-store',
-            signal: ctrl.signal,
-          });
+          const res = await fetch(
+            buildProbeUrl(probeModeRef.current, 128 * 1024, `${idx}-${i}`, Date.now()),
+            {
+              cache: 'no-store',
+              signal: ctrl.signal,
+            }
+          );
           if (!res.ok) break;
           const buf = await res.arrayBuffer();
           recordTransferredBytes(buf.byteLength);

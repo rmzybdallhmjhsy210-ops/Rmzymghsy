@@ -222,3 +222,38 @@ export function calculatePacingDelayMs(params: {
 
   return Math.max(minPauseMs, Math.min(2000, Math.round(remainingWait)));
 }
+
+export type ProbeBackendMode = 'local' | 'external';
+
+export function isCapacitorRuntime(win?: {
+  Capacitor?: { isNativePlatform?: () => boolean };
+  location?: { protocol?: string };
+}): boolean {
+  if (!win) return false;
+  if (typeof win.Capacitor?.isNativePlatform === 'function' && win.Capacitor.isNativePlatform()) {
+    return true;
+  }
+  const proto = win.location?.protocol;
+  return proto === 'capacitor:' || proto === 'file:';
+}
+
+export function buildPingUrl(mode: ProbeBackendMode, cacheBust: number): string {
+  if (mode === 'external') {
+    return `https://speed.cloudflare.com/__down?bytes=0&t=${cacheBust}`;
+  }
+  return `/api/ping?t=${cacheBust}`;
+}
+
+export function buildProbeUrl(
+  mode: ProbeBackendMode,
+  chunkBytes: number,
+  workerIndex: number | string,
+  cacheBust: number
+): string {
+  const safeBytes = Math.max(1024, Math.floor(chunkBytes));
+  if (mode === 'external') {
+    return `https://speed.cloudflare.com/__down?bytes=${safeBytes}&w=${workerIndex}&t=${cacheBust}`;
+  }
+  return `/api/probe?bytes=${safeBytes}&w=${workerIndex}&t=${cacheBust}`;
+}
+

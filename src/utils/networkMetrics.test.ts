@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPingUrl,
+  buildProbeUrl,
   calculateGaugeProgress,
   calculatePacingDelayMs,
   computeMovingAverageSpeed,
@@ -8,6 +10,7 @@ import {
   formatSpeed,
   getDynamicGaugeCeiling,
   getProfileConfig,
+  isCapacitorRuntime,
   MAX_CUSTOM_KBPS,
   MIN_CUSTOM_KBPS,
 } from './networkMetrics';
@@ -99,5 +102,27 @@ test('calculatePacingDelayMs honors targetKbps and unthrottled mode', () => {
       minPauseMs: 10,
     }),
     200
+  );
+});
+
+test('isCapacitorRuntime and probe URL builders handle local and APK modes', () => {
+  assert.equal(isCapacitorRuntime(undefined), false);
+  assert.equal(isCapacitorRuntime({ location: { protocol: 'http:' } }), false);
+  assert.equal(isCapacitorRuntime({ location: { protocol: 'capacitor:' } }), true);
+  assert.equal(
+    isCapacitorRuntime({ Capacitor: { isNativePlatform: () => true } }),
+    true
+  );
+
+  assert.equal(buildPingUrl('local', 123), '/api/ping?t=123');
+  assert.equal(
+    buildPingUrl('external', 123),
+    'https://speed.cloudflare.com/__down?bytes=0&t=123'
+  );
+
+  assert.equal(buildProbeUrl('local', 65536, 1, 999), '/api/probe?bytes=65536&w=1&t=999');
+  assert.equal(
+    buildProbeUrl('external', 65536, 1, 999),
+    'https://speed.cloudflare.com/__down?bytes=65536&w=1&t=999'
   );
 });
