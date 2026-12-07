@@ -14,21 +14,61 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "Android SDK directory not found at $SDK_DIR"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            chmod +x "$SDKMANAGER" || true
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+
+            MISSING_PACKAGES=""
+            [ -d "$SDK_DIR/platform-tools" ] || MISSING_PACKAGES="$MISSING_PACKAGES platform-tools"
+            [ -d "$SDK_DIR/platforms/android-35" ] || MISSING_PACKAGES="$MISSING_PACKAGES platforms;android-35"
+            [ -d "$SDK_DIR/build-tools/35.0.0" ] || MISSING_PACKAGES="$MISSING_PACKAGES build-tools;35.0.0"
+
+            if [ -n "$MISSING_PACKAGES" ]; then
+              echo "Installing missing Android SDK packages:$MISSING_PACKAGES"
+              # shellcheck disable=SC2086
+              "$SDKMANAGER" --sdk_root="$SDK_DIR" $MISSING_PACKAGES
+            else
+              echo "Android SDK 35 packages already present in $SDK_DIR"
+            fi
+
+            echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          fi
+
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -53,7 +93,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: turbonet-app-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
