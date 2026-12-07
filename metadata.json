@@ -1,0 +1,6 @@
+{
+  "name": "مقوّي الشبكة | TurboNet",
+  "description": "تطبيق بواجهة واحدة لتقوية واستقرار اتصال الإنترنت، قياس سرعة الشبكة في الوقت الفعلي، والتحكم في سرعة الاتصال وحساب البيانات المحملة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
