@@ -2,10 +2,10 @@ name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
@@ -31,7 +31,7 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Run unit tests
         run: npx tsx --test src/utils/networkMetrics.test.ts
@@ -39,7 +39,7 @@ jobs:
       - name: Build web bundle
         run: npm run build
 
-      - name: Sync Capacitor Android project
+      - name: Prepare and sync Capacitor Android project
         run: |
           if [ ! -d "android" ]; then
             npx cap add android

@@ -6,16 +6,8 @@
 
 المشروع مجهز بالكامل باستخدام **Capacitor** وملف بناء تلقائي في `.github/workflows/build-apk.yml`:
 
-1. ارفع جميع ملفات المشروع إلى مستودع جديد على **GitHub** (على فرع `main` أو `master`).
-2. افتح تبويب **Actions** داخل المستودع على GitHub (أو شغّل مهمة **Build Android APK** يدوياً من زر **Run workflow**).
-3. بعد انتهاء البناء بنجاح، ستجد ملف التطبيق جاهزاً للتحميل في قسم **Artifacts** باسم:
-   `turbonet-app-debug-apk` (وبداخله `app-debug.apk`).
-
-## أوامر التطوير المحلي
-
-```bash
-npm install
-npm run dev       # تشغيل واجهة الويب والخادم المحلي على المنفذ 3000
-npm run build     # بناء نسخة الويب في مجلد dist
-npm run cap:sync  # مزامنة نسخة الويب مع مشروع أندرويد
-```
+1. ارفع جميع ملفات المشروع إلى مستودعك على **GitHub** (بما فيها المجلد المخفي `.github`).
+   - إذا رفعت الملفات عبر المتصفح ولم يظهر مجلد `.github`، أنشئ ملف `.github/workflows/build-apk.yml` من واجهة GitHub وانسخ محتواه إليه.
+2. افتح تبويب **Actions** داخل المستودع:
+   - يبدأ البناء تلقائياً مع أي `push` على أي فرع، أو يمكنك تشغيله يدوياً بالضغط على **Build Android APK** ثم **Run workflow**.
+3. بعد اكتمال البناء، نزّل ملف التطبيق من قسم **Artifacts** باسم `turbonet-app-debug-apk` (وبداخله `app-debug.apk`).
