@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isNativeAndroidRuntime, TurboNet } from '../utils/nativeBooster';
 import {
   buildPingUrl,
   buildProbeUrl,
@@ -49,6 +50,8 @@ function loadSavedTotalBytes(): number {
 }
 
 export function useNetworkBooster() {
+  const isNativeAndroid = isNativeAndroidRuntime();
+
   const [isActive, setIsActive] = useState(false);
   const [isCheckingOnce, setIsCheckingOnce] = useState(false);
   const [profileId, setProfileId] = useState<SpeedProfileId>('max');
@@ -89,12 +92,13 @@ export function useNetworkBooster() {
   }, [profileId, customKbps]);
 
   useEffect(() => {
+    if (isNativeAndroid) return;
     try {
       localStorage.setItem(STORAGE_TOTAL_BYTES_KEY, String(totalDownloadedBytes));
     } catch {
       // Ignore storage quota restrictions
     }
-  }, [totalDownloadedBytes]);
+  }, [isNativeAndroid, totalDownloadedBytes]);
 
   // Listen to browser Network Information API if supported
   useEffect(() => {
@@ -108,6 +112,50 @@ export function useNetworkBooster() {
       conn.removeEventListener?.('change', handleChange);
     };
   }, []);
+
+  // Native Android Foreground Service polling (persists across app exits)
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+
+    let cancelled = false;
+    const syncNativeStatus = async () => {
+      try {
+        const status = await TurboNet.getStatus();
+        if (cancelled) return;
+
+        setIsActive(status.isActive);
+        setCurrentSpeedBps(status.currentSpeedBps);
+        setPeakSpeedBps(status.peakSpeedBps);
+        setTotalDownloadedBytes(status.totalDownloadedBytes);
+        setSessionDownloadedBytes(status.sessionDownloadedBytes);
+        if (typeof status.latencyMs === 'number') {
+          setLatencyMs(status.latencyMs);
+        }
+        if (status.networkType !== null || status.downlinkMbps !== null) {
+          setConnectionInfo({
+            effectiveType: status.networkType,
+            downlinkMbps: status.downlinkMbps,
+          });
+        }
+        if (status.isActive) {
+          setHistory((prev) => [...prev.slice(1), status.currentSpeedBps]);
+        }
+      } catch {
+        // Ignore transient bridge errors
+      }
+    };
+
+    void syncNativeStatus();
+    const pollMs = isActive ? 400 : 1500;
+    const timer = window.setInterval(() => {
+      void syncNativeStatus();
+    }, pollMs);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isNativeAndroid, isActive]);
 
   const measurePing = useCallback(async (signal?: AbortSignal): Promise<number | null> => {
     const started = performance.now();
@@ -147,7 +195,7 @@ export function useNetworkBooster() {
     }
   }, []);
 
-  // Baseline ping on mount so telemetry shows live responsiveness
+  // Baseline ping on mount (web mode or initial check before starting native service)
   useEffect(() => {
     const ctrl = new AbortController();
     void measurePing(ctrl.signal);
@@ -158,7 +206,6 @@ export function useNetworkBooster() {
     if (bytes <= 0) return;
     const now = Date.now();
     samplesRef.current.push({ timestamp: now, bytes });
-    // Trim samples older than 5 seconds
     const trimBefore = now - 5000;
     while (samplesRef.current.length > 0 && samplesRef.current[0].timestamp < trimBefore) {
       samplesRef.current.shift();
@@ -167,8 +214,10 @@ export function useNetworkBooster() {
     setSessionDownloadedBytes((prev) => prev + bytes);
   }, []);
 
-  // Speedometer ticker (updates smoothly every 250ms while active or cooling down)
+  // Web-mode speedometer ticker
   useEffect(() => {
+    if (isNativeAndroid) return;
+
     const interval = window.setInterval(() => {
       const now = Date.now();
       const speed = computeMovingAverageSpeed(samplesRef.current, SPEED_WINDOW_MS, now);
@@ -184,10 +233,12 @@ export function useNetworkBooster() {
     }, 250);
 
     return () => window.clearInterval(interval);
-  }, [isActive, isCheckingOnce]);
+  }, [isNativeAndroid, isActive, isCheckingOnce]);
 
-  // Active boost workers loop
+  // Web-mode active boost workers loop (on Native Android, NetworkKeepAliveService runs in background!)
   useEffect(() => {
+    if (isNativeAndroid) return;
+
     if (!isActive) {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -203,7 +254,6 @@ export function useNetworkBooster() {
       while (!controller.signal.aborted && activeRunIdRef.current === runId) {
         const cfg = profileRef.current;
 
-        // If user lowered concurrency dynamically, pause extra workers cleanly
         if (workerIndex >= cfg.concurrency) {
           await new Promise((r) => setTimeout(r, 200));
           continue;
@@ -259,7 +309,7 @@ export function useNetworkBooster() {
           if (waitMs > 0 && !controller.signal.aborted) {
             await new Promise((resolve) => setTimeout(resolve, waitMs));
           }
-        } catch (err) {
+        } catch {
           if (controller.signal.aborted) break;
           setErrorMessage('تعذر الوصول إلى نقطة القياس. تأكد من اتصال الشبكة.');
           await new Promise((resolve) => setTimeout(resolve, 600));
@@ -267,10 +317,8 @@ export function useNetworkBooster() {
       }
     };
 
-    // Launch max 4 workers; each checks active concurrency dynamically
     const workers = [0, 1, 2, 3].map((idx) => runWorker(idx));
 
-    // Periodic ping during active boost
     const pingTimer = window.setInterval(() => {
       if (!controller.signal.aborted) {
         void measurePing(controller.signal);
@@ -283,35 +331,80 @@ export function useNetworkBooster() {
       controller.abort();
       window.clearInterval(pingTimer);
     };
-  }, [isActive, measurePing, recordTransferredBytes]);
+  }, [isNativeAndroid, isActive, measurePing, recordTransferredBytes]);
 
-  const toggleBoost = useCallback(() => {
-    setIsActive((prev) => {
-      const next = !prev;
-      if (!next) {
+  const setBoostEnabled = useCallback(
+    (enabled: boolean) => {
+      setErrorMessage(null);
+      if (isNativeAndroid) {
+        const cfg = profileRef.current;
+        if (enabled) {
+          setIsActive(true);
+          void TurboNet.startBoost({
+            targetKbps: cfg.targetKbps,
+            concurrency: cfg.concurrency,
+            chunkBytes: cfg.chunkBytes,
+            minPauseMs: cfg.minPauseMs,
+            labelAr: cfg.labelAr,
+          }).catch(() => {
+            setIsActive(false);
+            setErrorMessage('تعذر تشغيل خدمة تقوية الشبكة في الخلفية.');
+          });
+        } else {
+          setIsActive(false);
+          setCurrentSpeedBps(0);
+          void TurboNet.stopBoost().catch(() => {});
+        }
+        return;
+      }
+
+      setIsActive(enabled);
+      if (!enabled) {
         samplesRef.current = [];
         setCurrentSpeedBps(0);
       }
-      return next;
-    });
-  }, []);
+    },
+    [isNativeAndroid]
+  );
 
-  const setBoostEnabled = useCallback((enabled: boolean) => {
-    setIsActive(enabled);
-    if (!enabled) {
-      samplesRef.current = [];
-      setCurrentSpeedBps(0);
-    }
-  }, []);
+  const toggleBoost = useCallback(() => {
+    setBoostEnabled(!isActive);
+  }, [isActive, setBoostEnabled]);
 
-  const selectProfile = useCallback((nextId: SpeedProfileId) => {
-    setProfileId(nextId);
-  }, []);
+  const selectProfile = useCallback(
+    (nextId: SpeedProfileId) => {
+      setProfileId(nextId);
+      if (isNativeAndroid) {
+        const cfg = getProfileConfig(nextId, customKbps);
+        void TurboNet.updateConfig({
+          targetKbps: cfg.targetKbps,
+          concurrency: cfg.concurrency,
+          chunkBytes: cfg.chunkBytes,
+          minPauseMs: cfg.minPauseMs,
+          labelAr: cfg.labelAr,
+        }).catch(() => {});
+      }
+    },
+    [customKbps, isNativeAndroid]
+  );
 
-  const updateCustomKbps = useCallback((kbps: number) => {
-    setCustomKbpsState(kbps);
-    setProfileId('custom');
-  }, []);
+  const updateCustomKbps = useCallback(
+    (kbps: number) => {
+      setCustomKbpsState(kbps);
+      setProfileId('custom');
+      if (isNativeAndroid) {
+        const cfg = getProfileConfig('custom', kbps);
+        void TurboNet.updateConfig({
+          targetKbps: cfg.targetKbps,
+          concurrency: cfg.concurrency,
+          chunkBytes: cfg.chunkBytes,
+          minPauseMs: cfg.minPauseMs,
+          labelAr: cfg.labelAr,
+        }).catch(() => {});
+      }
+    },
+    [isNativeAndroid]
+  );
 
   const resetDataCounter = useCallback(() => {
     setTotalDownloadedBytes(0);
@@ -319,7 +412,10 @@ export function useNetworkBooster() {
     setPeakSpeedBps(0);
     samplesRef.current = [];
     setHistory(Array(HISTORY_LIMIT).fill(0));
-  }, []);
+    if (isNativeAndroid) {
+      void TurboNet.resetStats().catch(() => {});
+    }
+  }, [isNativeAndroid]);
 
   const runQuickSpeedCheck = useCallback(async () => {
     if (isActive || isCheckingOnce) return;
@@ -357,7 +453,15 @@ export function useNetworkBooster() {
     }
   }, [isActive, isCheckingOnce, measurePing, recordTransferredBytes]);
 
+  const openHotspotSettings = useCallback(() => {
+    if (!isNativeAndroid) return;
+    void TurboNet.openHotspotSettings().catch(() => {
+      setErrorMessage('تعذر فتح إعدادات نقطة الاتصال مباشرة من هذا الجهاز.');
+    });
+  }, [isNativeAndroid]);
+
   return {
+    isNativeAndroid,
     isActive,
     isCheckingOnce,
     profileId,
@@ -377,5 +481,6 @@ export function useNetworkBooster() {
     updateCustomKbps,
     resetDataCounter,
     runQuickSpeedCheck,
+    openHotspotSettings,
   };
 }

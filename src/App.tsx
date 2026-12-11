@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Info, Wifi } from 'lucide-react';
+import { Info, Router, Wifi } from 'lucide-react';
 import { DataCounterCard } from './components/DataCounterCard';
 import { SpeedControlPanel } from './components/SpeedControlPanel';
 import { SpeedometerGauge } from './components/SpeedometerGauge';
@@ -12,6 +12,7 @@ import { useNetworkBooster } from './hooks/useNetworkBooster';
 
 export default function App() {
   const {
+    isNativeAndroid,
     isActive,
     isCheckingOnce,
     profileId,
@@ -31,6 +32,7 @@ export default function App() {
     updateCustomKbps,
     resetDataCounter,
     runQuickSpeedCheck,
+    openHotspotSettings,
   } = useNetworkBooster();
 
   return (
@@ -141,12 +143,26 @@ export default function App() {
           </div>
         </div>
 
-        {/* Concise Operational Note */}
-        <footer className="mt-6 flex items-start gap-2.5 rounded-xl border border-slate-800/70 bg-[#0E141C] px-4 py-3 text-xs leading-relaxed text-slate-400">
-          <Info className="mt-0.5 h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-          <p>
-            يعمل هذا التطبيق على إبقاء قناة البيانات نشطة عبر طلبات متوازية منخفضة التأخير مع قياس حقيقي لسرعة الشبكة وحجم البيانات المحملة في المتصفح. ملاحظة: تفعيل نقطة اتصال الهاتف الفعلية يتطلب إعدادات النظام في الهاتف لأن المتصفح لا يملك صلاحية التحكم المباشر في عتاد الشبكة.
-          </p>
+        {/* Concise Operational Note & Native Hotspot Shortcut */}
+        <footer className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-800/70 bg-[#0E141C] px-4 py-3 text-xs leading-relaxed text-slate-400">
+          <div className="flex items-start gap-2.5">
+            <Info className="mt-0.5 h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <p>
+              {isNativeAndroid
+                ? 'يعمل التطبيق كخدمة نظام مستمرة في الخلفية مع إبقاء المعالج والشبكة في وضع النشاط الدائم وقياس حقيقي لحركة البيانات عبر النظام؛ ولن يتوقف عند خروجك من التطبيق حتى تضغط إيقاف التقوية.'
+                : 'يعمل هذا التطبيق على إبقاء قناة البيانات نشطة عبر طلبات متوازية منخفضة التأخير مع قياس حقيقي لسرعة الشبكة وحجم البيانات المحملة. عند التثبيت كتطبيق أندرويد يستمر العمل في الخلفية كخدمة نظام حتى بعد الخروج.'}
+            </p>
+          </div>
+          {isNativeAndroid && (
+            <button
+              type="button"
+              onClick={openHotspotSettings}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Router className="h-3.5 w-3.5 text-emerald-400" />
+              <span>إعدادات نقطة الاتصال</span>
+            </button>
+          )}
         </footer>
       </main>
     </div>
